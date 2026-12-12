@@ -3,13 +3,15 @@ import type { Request, Response } from 'express';
 import { Match } from '../models/Match.js';
 import { OddsSnapshot } from '../models/OddsSnapshot.js';
 import { OddsService } from '../services/OddsService.js';
-import { calculateMatchBook, calculateMatchBookInTimeRange, calculateMatchBookHighLow } from '../services/BookService.js';
+import { calculateMatchBook, calculateMatchBookHighLow } from '../services/BookService.js';
 import { isPolling } from '../services/PollingService.js';
 import { archiveMatch } from '../services/ArchiveService.js';
 import { scheduleMatchById } from '../services/MatchScheduler.js';
 import { config } from '../config/env.js';
 
 const SNAPSHOT_WINDOW_SIZE = 30;
+const FRAMES_DEFAULT_LIMIT = 50;
+const FRAMES_MAX_LIMIT = 200;
 
 const oddsService = new OddsService();
 
@@ -190,14 +192,13 @@ export async function getMatch(req: Request, res: Response) {
     if (!match) return res.status(404).json({ error: 'Match not found' });
 
     const matchId = req.params.id;
-    const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
 
     // A stored count of 0 is ambiguous — it is also the schema default — so
     // recount only in that case rather than trusting it. (`??` would not, since
     // 0 is not nullish.)
     const hasStoredCount = typeof match.totalSnapshotCount === 'number' && match.totalSnapshotCount > 0;
 
-    const [snapshotCountFromDb, latestSnapshotsDesc, rollingBook5m, resolvedHighLow] = await Promise.all([
+    const [snapshotCountFromDb, latestSnapshotsDesc, resolvedHighLow] = await Promise.all([
       hasStoredCount
         ? Promise.resolve(match.totalSnapshotCount as number)
         : OddsSnapshot.countDocuments({ matchId }),
@@ -206,7 +207,6 @@ export async function getMatch(req: Request, res: Response) {
         .limit(SNAPSHOT_WINDOW_SIZE)
         .select({ matchId: 1, sequenceId: 1, capturedAt: 1, teamA: 1, teamB: 1 })
         .lean(),
-      calculateMatchBookInTimeRange(matchId, fiveMinutesAgo),
       // Cached by the poll loop; scanned only for matches predating the cache.
       match.bookHighLow ?? calculateMatchBookHighLow(matchId),
     ]);
@@ -230,9 +230,45 @@ export async function getMatch(req: Request, res: Response) {
       await Match.findByIdAndUpdate(matchId, { $set: backfill });
     }
 
-    res.json({ ...match, snapshots, totalSnapshotCount, finalBook, rollingBook5m, bookHighLow });
+    res.json({ ...match, snapshots, totalSnapshotCount, finalBook, bookHighLow });
   } catch (error: any) {
     res.status(500).json({ error: 'Failed to fetch match' });
+  }
+}
+
+/**
+ * GET /api/match/:id/frames?before=&limit= — captured frames, newest first.
+ *
+ * Cursor-paged on the frame number (sequenceId) rather than page/skip: a live
+ * match keeps adding frames at the top, which would shift every numbered page
+ * and make infinite scroll repeat or skip rows. "Frames older than #N" stays
+ * stable no matter how many arrive, and is a straight index walk at any depth.
+ */
+export async function getMatchFrames(req: Request, res: Response) {
+  try {
+    const matchId = req.params.id;
+    const requested = Number.parseInt(String(req.query.limit ?? FRAMES_DEFAULT_LIMIT), 10) || FRAMES_DEFAULT_LIMIT;
+    const limit = Math.min(FRAMES_MAX_LIMIT, Math.max(1, requested));
+    const before = Number.parseInt(String(req.query.before ?? ''), 10);
+
+    const filter: Record<string, unknown> = { matchId };
+    if (Number.isFinite(before)) filter.sequenceId = { $lt: before };
+
+    // One extra row tells us whether another page exists without a count.
+    const rows = await OddsSnapshot.find(filter)
+      .sort({ sequenceId: -1 })
+      .limit(limit + 1)
+      .select({ sequenceId: 1, capturedAt: 1, teamA: 1, teamB: 1 })
+      .lean();
+
+    const hasMore = rows.length > limit;
+    const items = hasMore ? rows.slice(0, limit) : rows;
+    const nextCursor = hasMore ? items[items.length - 1].sequenceId : null;
+
+    res.json({ items, nextCursor, hasMore });
+  } catch (error: any) {
+    console.error('[MatchController] Frames error:', error);
+    res.status(500).json({ error: 'Failed to load frames' });
   }
 }
 

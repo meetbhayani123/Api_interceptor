@@ -169,6 +169,20 @@ export const api = {
   /** Get single match with snapshots + book */
   getMatch: (id: string) => request<any>(`/api/match/${id}`),
 
+  /**
+   * Captured frames of a live match, newest first. Cursor-paged: pass the
+   * previous response's `nextCursor` as `before` to get the next-older batch.
+   */
+  getMatchFrames: (id: string, params: { before?: number | null; limit?: number } = {}) => {
+    const query = new URLSearchParams();
+    if (params.before != null) query.set('before', String(params.before));
+    if (params.limit) query.set('limit', String(params.limit));
+    const qs = query.toString();
+    return request<{ items: any[]; nextCursor: number | null; hasMore: boolean }>(
+      `/api/match/${id}/frames${qs ? `?${qs}` : ''}`
+    );
+  },
+
   /** Delete a match (password required) */
   deleteMatch: (id: string, password: string) =>
     request<any>(`/api/match/${id}`, {

@@ -68,20 +68,6 @@ export function calculateMatchBook(matchId: string): Promise<IBookResult> {
   return aggregateBook({ matchId });
 }
 
-/**
- * Book P/L restricted to a time window (used for the rolling 5-minute view).
- */
-export function calculateMatchBookInTimeRange(
-  matchId: string,
-  startTime: Date,
-  endTime: Date = new Date()
-): Promise<IBookResult> {
-  return aggregateBook({
-    matchId,
-    capturedAt: { $gte: startTime, $lte: endTime },
-  });
-}
-
 export function calculateSnapshotBook(
   snapshot: Pick<Parameters<typeof mapRecord>[0], 'teamA' | 'teamB'>
 ): IBookResult {

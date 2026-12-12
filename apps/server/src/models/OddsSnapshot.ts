@@ -74,6 +74,8 @@
   );
 
   oddsSnapshotSchema.index({ matchId: 1, capturedAt: -1 });
+  // Backs the frame-history cursor (newest first, keyed on frame number).
+  oddsSnapshotSchema.index({ matchId: 1, sequenceId: -1 });
 
   oddsSnapshotSchema.index(
     { capturedAt: 1 },

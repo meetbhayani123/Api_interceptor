@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { Match } from '../models/Match.js';
 import { OddsSnapshot } from '../models/OddsSnapshot.js';
 import { OddsService } from './OddsService.js';
-import { addBookResults, calculateMatchBook, calculateSnapshotBook, calculateMatchBookInTimeRange, calculateMatchBookHighLow, advanceBookHighLow } from './BookService.js';
+import { addBookResults, calculateMatchBook, calculateSnapshotBook, calculateMatchBookHighLow, advanceBookHighLow } from './BookService.js';
 import { recordBook } from './SavedBookService.js';
 import { getIO } from '../socket/index.js';
 import { config } from '../config/env.js';
@@ -166,23 +166,18 @@ async function executePoll(matchId: string): Promise<void> {
     const previousHighLow = match.bookHighLow ?? (await calculateMatchBookHighLow(matchId));
     const bookHighLow = advanceBookHighLow(previousHighLow, finalBook);
 
-    const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
-    const [rollingBook5m] = await Promise.all([
-      calculateMatchBookInTimeRange(matchId, fiveMinutesAgo),
-      Match.findByIdAndUpdate(matchId, {
-        $set: {
-          finalBook,
-          bookHighLow,
-          totalSnapshotCount: snapshot.sequenceId,
-        },
-      }),
-    ]);
+    await Match.findByIdAndUpdate(matchId, {
+      $set: {
+        finalBook,
+        bookHighLow,
+        totalSnapshotCount: snapshot.sequenceId,
+      },
+    });
 
     getIO().to(matchId).emit('odds_update', {
       matchId,
       snapshot,
       finalBook,
-      rollingBook5m,
       bookHighLow,
       totalSnapshotCount: snapshot.sequenceId,
       lastSuccessfulPollAt: new Date(),

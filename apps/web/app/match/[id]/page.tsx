@@ -9,6 +9,7 @@ import { Spinner } from '@/components/ui/Spinner';
 import { FinalBookCard } from '@/components/match/FinalBookCard';
 import { HighLowBookCard } from '@/components/match/HighLowBookCard';
 import { SnapshotGrid } from '@/components/match/SnapshotGrid';
+import { FrameHistory } from '@/components/match/FrameHistory';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { Card } from '@/components/ui/Card';
 import { getDisplayStatus, getCountdown, getFeedHealth, formatAgo } from '@/lib/format';
@@ -26,7 +27,7 @@ export default function MatchDetailPage() {
   const [match, setMatch] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [isPolling, setIsPolling] = useState(false);
-  const [activeTab, setActiveTab] = useState<'full' | 'rolling5m' | 'highlow'>('full');
+  const [activeTab, setActiveTab] = useState<'full' | 'history' | 'highlow'>('full');
   const now = useNow();
 
   const fetchMatch = useCallback(async (silent = false) => {
@@ -68,7 +69,6 @@ export default function MatchDetailPage() {
             consecutiveFailures: data.consecutiveFailures ?? prev.consecutiveFailures,
             lastPollError: data.consecutiveFailures === 0 ? undefined : prev.lastPollError,
             finalBook: data.finalBook,
-            rollingBook5m: data.rollingBook5m,
             bookHighLow: data.bookHighLow,
             totalSnapshotCount: data.totalSnapshotCount ?? prev.totalSnapshotCount ?? 0,
           };
@@ -82,7 +82,6 @@ export default function MatchDetailPage() {
           consecutiveFailures: data.consecutiveFailures ?? prev.consecutiveFailures,
           lastPollError: data.consecutiveFailures === 0 ? undefined : prev.lastPollError,
           finalBook: data.finalBook,
-          rollingBook5m: data.rollingBook5m,
           bookHighLow: data.bookHighLow,
           snapshots: nextSnapshots,
           totalSnapshotCount:
@@ -243,15 +242,15 @@ export default function MatchDetailPage() {
               <span className="sm:hidden">Full</span>
             </button>
             <button
-              onClick={() => setActiveTab('rolling5m')}
+              onClick={() => setActiveTab('history')}
               className={`flex-1 min-h-[44px] py-2 px-2 sm:px-4 rounded-lg text-xs sm:text-sm font-semibold transition-all duration-200 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none ${
-                activeTab === 'rolling5m'
+                activeTab === 'history'
                   ? 'bg-accent/20 text-accent border border-accent/30'
                   : 'text-slate-400 hover:text-slate-200 border border-transparent'
               }`}
             >
-              <span className="hidden sm:inline">Latest 5 Min Book</span>
-              <span className="sm:hidden">5 Min</span>
+              <span className="hidden sm:inline">Frame History</span>
+              <span className="sm:hidden">History</span>
             </button>
             <button
               onClick={() => setActiveTab('highlow')}
@@ -270,8 +269,16 @@ export default function MatchDetailPage() {
           </div>
         </div>
 
-        {/* Book Content — Tab 1: Full History, Tab 2: Rolling 5m, Tab 3: High & Low */}
-        {activeTab === 'highlow' ? (
+        {/* Tab content — Full History book, every captured frame, or High & Low */}
+        {activeTab === 'history' ? (
+          <FrameHistory
+            matchId={matchId}
+            teamA={match.teamA}
+            teamB={match.teamB}
+            totalFrames={match.totalSnapshotCount ?? 0}
+            latestFrame={match.snapshots?.[match.snapshots.length - 1] ?? null}
+          />
+        ) : activeTab === 'highlow' ? (
           <HighLowBookCard
             bookHighLow={match.bookHighLow || { teamA_high: 0, teamA_low: 0, teamB_high: 0, teamB_low: 0 }}
             currentBook={match.finalBook || { teamA_PL: 0, teamB_PL: 0 }}
@@ -280,8 +287,8 @@ export default function MatchDetailPage() {
           />
         ) : match.finalBook ? (
           <FinalBookCard
-            title={activeTab === 'full' ? 'Final Book (Full History)' : 'Final Book (Latest 5 Minutes)'}
-            finalBook={activeTab === 'full' ? match.finalBook : (match.rollingBook5m || { teamA_PL: 0, teamB_PL: 0 })}
+            title="Final Book (Full History)"
+            finalBook={match.finalBook}
             teamA={match.teamA}
             teamB={match.teamB}
           />
@@ -294,13 +301,15 @@ export default function MatchDetailPage() {
           </div>
         )}
 
-        {/* Snapshots */}
-        <SnapshotGrid
-          snapshots={match.snapshots}
-          totalFrames={match.totalSnapshotCount ?? match.snapshots?.length ?? 0}
-          teamA={match.teamA}
-          teamB={match.teamB}
-        />
+        {/* Recent snapshots — the History tab already lists every frame. */}
+        {activeTab !== 'history' && (
+          <SnapshotGrid
+            snapshots={match.snapshots}
+            totalFrames={match.totalSnapshotCount ?? match.snapshots?.length ?? 0}
+            teamA={match.teamA}
+            teamB={match.teamB}
+          />
+        )}
       </div>
     </div>
   );
