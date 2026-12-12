@@ -172,15 +172,27 @@ export const api = {
   /**
    * Captured frames of a live match, newest first. Cursor-paged: pass the
    * previous response's `nextCursor` as `before` to get the next-older batch.
+   * `from`/`to` (ISO times) narrow it to a capture-time window.
    */
-  getMatchFrames: (id: string, params: { before?: number | null; limit?: number } = {}) => {
+  getMatchFrames: (
+    id: string,
+    params: { before?: number | null; limit?: number; from?: string; to?: string } = {}
+  ) => {
     const query = new URLSearchParams();
     if (params.before != null) query.set('before', String(params.before));
     if (params.limit) query.set('limit', String(params.limit));
+    if (params.from) query.set('from', params.from);
+    if (params.to) query.set('to', params.to);
     const qs = query.toString();
-    return request<{ items: any[]; nextCursor: number | null; hasMore: boolean }>(
-      `/api/match/${id}/frames${qs ? `?${qs}` : ''}`
-    );
+    return request<{
+      items: any[];
+      nextCursor: number | null;
+      hasMore: boolean;
+      /** First page only: frames in the requested window (or the whole match). */
+      total?: number;
+      /** First page only: when the match's first and last frames were captured. */
+      bounds?: { first: string | null; last: string | null };
+    }>(`/api/match/${id}/frames${qs ? `?${qs}` : ''}`);
   },
 
   /** Delete a match (password required) */

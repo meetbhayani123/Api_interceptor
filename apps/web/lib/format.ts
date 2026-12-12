@@ -162,3 +162,65 @@ export function getStatusDot(status: DisplayStatus | string): string {
       return 'bg-slate-400';
   }
 }
+
+/** `datetime-local` needs local wall-clock text, not a UTC ISO string. */
+export function toLocalInput(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+/** A `datetime-local` value is local time; Date parses it as such. */
+export function fromLocalInput(value: string): string {
+  if (!value) return '';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? '' : d.toISOString();
+}
+
+/** A `<input type="time">` value (local HH:MM:SS) for an ISO time. */
+export function toTimeInput(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+/**
+ * Turn a time of day ("HH:MM" or "HH:MM:SS", local) into the moment it names
+ * within a capture range, or null if the range never passes that time.
+ *
+ * The user only types a time, so the date comes from the match itself: the
+ * first day of the range on which that time falls inside it. A match running
+ * past midnight therefore maps 00:30 to the following day.
+ */
+export function resolveTimeInRange(
+  time: string,
+  firstIso: string | null | undefined,
+  lastIso: string | null | undefined
+): string | null {
+  const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(time.trim());
+  if (!m || !firstIso || !lastIso) return null;
+  const [h, min, sec] = [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)];
+  if (h > 23 || min > 59 || sec > 59) return null;
+
+  const first = new Date(firstIso);
+  const last = new Date(lastIso);
+  if (Number.isNaN(first.getTime()) || Number.isNaN(last.getTime())) return null;
+
+  // The input works to the second; widen the bounds to whole seconds so the
+  // first and last frames themselves can be picked.
+  const lo = Math.floor(first.getTime() / 1000) * 1000;
+  const hi = Math.ceil(last.getTime() / 1000) * 1000;
+
+  const days = Math.ceil((hi - lo) / 86_400_000) + 1;
+  for (let offset = 0; offset <= days; offset++) {
+    const candidate = new Date(first.getFullYear(), first.getMonth(), first.getDate() + offset, h, min, sec);
+    const t = candidate.getTime();
+    if (t > hi) break;
+    if (t >= lo) return candidate.toISOString();
+  }
+  return null;
+}

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { toLocalInput, fromLocalInput } from '@/lib/format';
 
 interface FrameJumpToTimeProps {
   /** The moment currently jumped to, as an ISO string. */
@@ -12,22 +13,6 @@ interface FrameJumpToTimeProps {
   busy?: boolean;
   /** Set when the requested time sat past the final capture. */
   notice?: string | null;
-}
-
-/** `datetime-local` needs local wall-clock text, not a UTC ISO string. */
-function toLocalInput(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-
-/** A `datetime-local` value is local time; Date parses it as such. */
-function fromLocalInput(value: string): string {
-  if (!value) return '';
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? '' : d.toISOString();
 }
 
 /**

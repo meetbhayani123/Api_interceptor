@@ -107,6 +107,42 @@ describe('getMatchFrames', () => {
     assert.equal(out.body.hasMore, false);
   });
 
+  it('narrows to a capture-time window and pages within it', async (t) => {
+    if (!available) return t.skip(`no MongoDB at ${URI}`);
+    await seed('m1', 1, 120); // frame N captured at second N
+    const at = (sec: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, sec)).toISOString();
+    const window = { from: at(31), to: at(90), limit: '25' };
+
+    const first = await frames('m1', window);
+    assert.equal(first.body.total, 60);
+    assert.equal(first.body.items[0].sequenceId, 90);
+    // Bounds describe the whole match, not the window, so the picker can range over all of it.
+    assert.equal(new Date(first.body.bounds.first).toISOString(), at(1));
+    assert.equal(new Date(first.body.bounds.last).toISOString(), at(120));
+
+    const seen: number[] = first.body.items.map((f: any) => f.sequenceId);
+    let cursor = first.body.nextCursor;
+    while (cursor != null) {
+      const next = await frames('m1', { ...window, before: String(cursor) });
+      assert.equal(next.body.total, undefined); // only the first page counts
+      seen.push(...next.body.items.map((f: any) => f.sequenceId));
+      cursor = next.body.nextCursor;
+    }
+    assert.deepEqual(seen, Array.from({ length: 60 }, (_, i) => 90 - i));
+  });
+
+  it('returns an empty list for a window with no captures', async (t) => {
+    if (!available) return t.skip(`no MongoDB at ${URI}`);
+    await seed('m1', 1, 10);
+
+    const out = await frames('m1', { from: '2027-01-01T00:00:00Z', to: '2027-01-01T01:00:00Z' });
+
+    assert.equal(out.code, 200);
+    assert.deepEqual(out.body.items, []);
+    assert.equal(out.body.total, 0);
+    assert.equal(out.body.hasMore, false);
+  });
+
   it('caps the batch size and ignores junk input', async (t) => {
     if (!available) return t.skip(`no MongoDB at ${URI}`);
     await seed('m1', 1, 250);

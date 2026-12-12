@@ -1,7 +1,7 @@
 // .mts because apps/web is CommonJS; this forces ESM for the test runner.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { getDisplayStatus, getCountdown, formatCurrency, getFeedHealth, formatAgo } from './format.ts';
+import { getDisplayStatus, getCountdown, formatCurrency, getFeedHealth, formatAgo, resolveTimeInRange } from './format.ts';
 
 const MIN = 60_000;
 const NOW = Date.parse('2026-09-30T12:00:00Z');
@@ -138,5 +138,38 @@ describe('formatAgo', () => {
     assert.equal(formatAgo(new Date(NOW + 5_000), NOW), 'just now');
     assert.equal(formatAgo(new Date(NOW), null), null);
     assert.equal(formatAgo(null, NOW), null);
+  });
+});
+
+describe('resolveTimeInRange', () => {
+  // Local-time constructors keep these independent of the machine's timezone.
+  const at = (day: number, h: number, m: number, s = 0) => new Date(2026, 11, day, h, m, s).toISOString();
+
+  it('puts a time on the match day', () => {
+    assert.equal(resolveTimeInRange('21:15', at(12, 20, 0), at(12, 23, 30)), at(12, 21, 15));
+  });
+
+  it('accepts seconds and the exact first and last frames', () => {
+    const first = new Date(2026, 11, 12, 8, 44, 18, 512).toISOString();
+    const last = new Date(2026, 11, 12, 10, 13, 48, 700).toISOString();
+    assert.equal(resolveTimeInRange('08:44:18', first, last), at(12, 8, 44, 18));
+    assert.equal(resolveTimeInRange('10:13:48', first, last), at(12, 10, 13, 48));
+  });
+
+  it('moves past-midnight times to the next day', () => {
+    assert.equal(resolveTimeInRange('00:30', at(12, 22, 0), at(13, 1, 30)), at(13, 0, 30));
+    assert.equal(resolveTimeInRange('23:00', at(12, 22, 0), at(13, 1, 30)), at(12, 23, 0));
+  });
+
+  it('rejects times the match never reached', () => {
+    assert.equal(resolveTimeInRange('19:59', at(12, 20, 0), at(12, 23, 30)), null);
+    assert.equal(resolveTimeInRange('23:31', at(12, 20, 0), at(12, 23, 30)), null);
+    assert.equal(resolveTimeInRange('03:00', at(12, 22, 0), at(13, 1, 30)), null);
+  });
+
+  it('rejects junk and missing bounds', () => {
+    assert.equal(resolveTimeInRange('25:00', at(12, 0, 0), at(12, 23, 0)), null);
+    assert.equal(resolveTimeInRange('abc', at(12, 0, 0), at(12, 23, 0)), null);
+    assert.equal(resolveTimeInRange('10:00', null, at(12, 23, 0)), null);
   });
 });

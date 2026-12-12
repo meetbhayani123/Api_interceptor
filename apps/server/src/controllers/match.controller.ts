@@ -236,13 +236,24 @@ export async function getMatch(req: Request, res: Response) {
   }
 }
 
+/** A query value as a Date, or null when absent or unparseable. */
+function readDate(value: unknown): Date | null {
+  if (typeof value !== 'string' || !value) return null;
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 /**
- * GET /api/match/:id/frames?before=&limit= — captured frames, newest first.
+ * GET /api/match/:id/frames?before=&limit=&from=&to= — captured frames, newest first.
  *
  * Cursor-paged on the frame number (sequenceId) rather than page/skip: a live
  * match keeps adding frames at the top, which would shift every numbered page
  * and make infinite scroll repeat or skip rows. "Frames older than #N" stays
  * stable no matter how many arrive, and is a straight index walk at any depth.
+ *
+ * `from`/`to` narrow the list to a capture-time window (inclusive). The first
+ * page (no `before`) also carries the window's frame count and the match's
+ * first/last capture times, so the client can label and bound its time picker.
  */
 export async function getMatchFrames(req: Request, res: Response) {
   try {
@@ -250,22 +261,49 @@ export async function getMatchFrames(req: Request, res: Response) {
     const requested = Number.parseInt(String(req.query.limit ?? FRAMES_DEFAULT_LIMIT), 10) || FRAMES_DEFAULT_LIMIT;
     const limit = Math.min(FRAMES_MAX_LIMIT, Math.max(1, requested));
     const before = Number.parseInt(String(req.query.before ?? ''), 10);
+    const from = readDate(req.query.from);
+    const to = readDate(req.query.to);
 
-    const filter: Record<string, unknown> = { matchId };
+    const capturedAt: Record<string, Date> = {};
+    if (from) capturedAt.$gte = from;
+    if (to) capturedAt.$lte = to;
+    const base: Record<string, unknown> = { matchId };
+    if (from || to) base.capturedAt = capturedAt;
+
+    const filter: Record<string, unknown> = { ...base };
     if (Number.isFinite(before)) filter.sequenceId = { $lt: before };
+    const isFirstPage = !Number.isFinite(before);
 
-    // One extra row tells us whether another page exists without a count.
-    const rows = await OddsSnapshot.find(filter)
-      .sort({ sequenceId: -1 })
-      .limit(limit + 1)
-      .select({ sequenceId: 1, capturedAt: 1, teamA: 1, teamB: 1 })
-      .lean();
+    const [rows, total, firstFrame, lastFrame] = await Promise.all([
+      // One extra row tells us whether another page exists without a count.
+      OddsSnapshot.find(filter)
+        .sort({ sequenceId: -1 })
+        .limit(limit + 1)
+        .select({ sequenceId: 1, capturedAt: 1, teamA: 1, teamB: 1 })
+        .lean(),
+      isFirstPage ? OddsSnapshot.countDocuments(base) : null,
+      isFirstPage ? OddsSnapshot.findOne({ matchId }).sort({ sequenceId: 1 }).select({ capturedAt: 1 }).lean() : null,
+      isFirstPage ? OddsSnapshot.findOne({ matchId }).sort({ sequenceId: -1 }).select({ capturedAt: 1 }).lean() : null,
+    ]);
 
     const hasMore = rows.length > limit;
     const items = hasMore ? rows.slice(0, limit) : rows;
     const nextCursor = hasMore ? items[items.length - 1].sequenceId : null;
 
-    res.json({ items, nextCursor, hasMore });
+    res.json({
+      items,
+      nextCursor,
+      hasMore,
+      ...(isFirstPage
+        ? {
+            total,
+            bounds: {
+              first: firstFrame?.capturedAt ?? null,
+              last: lastFrame?.capturedAt ?? null,
+            },
+          }
+        : {}),
+    });
   } catch (error: any) {
     console.error('[MatchController] Frames error:', error);
     res.status(500).json({ error: 'Failed to load frames' });

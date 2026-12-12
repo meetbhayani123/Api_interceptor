@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { toTimeInput, resolveTimeInRange } from '@/lib/format';
 import { Spinner } from '@/components/ui/Spinner';
 
 /** Frames fetched per request. Small enough to stay quick, big enough to fill a tall screen. */
@@ -9,6 +10,9 @@ const BATCH_SIZE = 50;
 
 /** Start loading the next batch this far before the user reaches the bottom. */
 const PREFETCH_MARGIN = '400px';
+
+/** The time filter shows this many minutes either side of the chosen moment. */
+const WINDOW_MINUTES = 30;
 
 interface Frame {
   _id?: string;
@@ -35,6 +39,9 @@ interface FrameHistoryProps {
  * the top while the match is live, so offset-based pages would shift under the
  * reader and repeat or skip rows. Each batch asks for "frames older than the
  * last one I have", which stays correct however many new frames land.
+ *
+ * A time picker narrows the list to WINDOW_MINUTES either side of a chosen
+ * moment; scrolling then pages through just that window.
  */
 export function FrameHistory({ matchId, teamA, teamB, totalFrames, latestFrame }: FrameHistoryProps) {
   const [frames, setFrames] = useState<Frame[]>([]);
@@ -44,19 +51,58 @@ export function FrameHistory({ matchId, teamA, teamB, totalFrames, latestFrame }
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  /** Centre of the time filter (ISO), or null for every frame. */
+  const [at, setAt] = useState<string | null>(null);
+  /** Frames matching the current filter, from the first page of each load. */
+  const [listTotal, setListTotal] = useState<number | null>(null);
+  /** When the match's first and last frames were captured — bounds for the picker. */
+  const [bounds, setBounds] = useState<{ first: string | null; last: string | null } | null>(null);
+
+  const range = useMemo(() => {
+    if (!at) return null;
+    const centre = new Date(at).getTime();
+    const half = WINDOW_MINUTES * 60 * 1000;
+    return { from: new Date(centre - half).toISOString(), to: new Date(centre + half).toISOString() };
+  }, [at]);
+
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   // State updates are async, so a ref is what actually stops two overlapping
   // requests when the sentinel fires twice in quick succession.
   const inFlight = useRef(false);
+  // Bumped on every fresh load, so a slow response for the previous filter
+  // cannot land in the list after the user has picked a new time.
+  const generation = useRef(0);
+  // Newest frame number in the list, so a live frame is added exactly once.
+  const newestSeq = useRef(0);
 
-  const loadMore = useCallback(async () => {
-    if (inFlight.current || !hasMore) return;
+  /** `reset` starts the list over (first load or a new filter); otherwise appends the next-older batch. */
+  const fetchBatch = useCallback(async (reset: boolean) => {
+    if (!reset && (inFlight.current || !hasMore)) return;
+    const gen = reset ? ++generation.current : generation.current;
+
     inFlight.current = true;
     setLoading(true);
     setError(null);
+    if (reset) {
+      newestSeq.current = 0;
+      setFrames([]);
+      setCursor(null);
+      setHasMore(true);
+      setLoaded(false);
+      scrollRef.current?.scrollTo({ top: 0 });
+    }
+
     try {
-      const data = await api.getMatchFrames(matchId, { before: cursor, limit: BATCH_SIZE });
+      const data = await api.getMatchFrames(matchId, {
+        before: reset ? null : cursor,
+        limit: BATCH_SIZE,
+        from: range?.from,
+        to: range?.to,
+      });
+      if (gen !== generation.current) return;
+
+      if (reset) newestSeq.current = data.items[0]?.sequenceId ?? 0;
       setFrames((prev) => {
         // A live frame may have been prepended while this was in flight.
         const seen = new Set(prev.map((f) => f.sequenceId));
@@ -64,20 +110,26 @@ export function FrameHistory({ matchId, teamA, teamB, totalFrames, latestFrame }
       });
       setCursor(data.nextCursor);
       setHasMore(data.hasMore);
+      if (typeof data.total === 'number') setListTotal(data.total);
+      if (data.bounds) setBounds(data.bounds);
       setLoaded(true);
     } catch (err: any) {
-      setError(err?.message || 'Could not load frames.');
+      if (gen === generation.current) setError(err?.message || 'Could not load frames.');
     } finally {
-      inFlight.current = false;
-      setLoading(false);
+      if (gen === generation.current) {
+        inFlight.current = false;
+        setLoading(false);
+      }
     }
-  }, [matchId, cursor, hasMore]);
+  }, [matchId, cursor, hasMore, range]);
 
-  // First batch.
+  const loadMore = useCallback(() => fetchBatch(false), [fetchBatch]);
+
+  // First batch, and again whenever the time filter changes.
   useEffect(() => {
-    loadMore();
+    fetchBatch(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [matchId]);
+  }, [matchId, range]);
 
   // Load the next batch as the bottom of the list nears view. Paused while a
   // request has failed, so a dead connection does not retry in a tight loop —
@@ -96,19 +148,36 @@ export function FrameHistory({ matchId, teamA, teamB, totalFrames, latestFrame }
     return () => observer.disconnect();
   }, [loaded, hasMore, error, loadMore]);
 
-  // Live frames go on top. Waits for the first batch, so the newest frame is
-  // never shown twice or ahead of an empty list.
+  // Live frames go on top — when filtering, only those inside the window.
+  // Waits for the first batch, so the newest frame is never shown twice or
+  // ahead of an empty list.
   useEffect(() => {
     if (!loaded || !latestFrame || typeof latestFrame.sequenceId !== 'number') return;
-    setFrames((prev) => {
-      const newest = prev[0]?.sequenceId ?? 0;
-      return latestFrame.sequenceId > newest ? [latestFrame, ...prev] : prev;
-    });
-  }, [loaded, latestFrame]);
+    if (range) {
+      const t = new Date(latestFrame.capturedAt).getTime();
+      if (t < new Date(range.from).getTime() || t > new Date(range.to).getTime()) return;
+    }
+    if (latestFrame.sequenceId <= newestSeq.current) return;
+    newestSeq.current = latestFrame.sequenceId;
+    setFrames((prev) => [latestFrame, ...prev]);
+    setListTotal((n) => (n == null ? n : n + 1));
+  }, [loaded, latestFrame, range]);
 
   const scrollToTop = () => scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
 
-  const total = Math.max(totalFrames, frames[0]?.sequenceId ?? 0);
+  const total = range
+    ? Math.max(listTotal ?? 0, frames.length)
+    : Math.max(totalFrames, listTotal ?? 0, frames[0]?.sequenceId ?? 0);
+
+  // A live match keeps capturing, so the newest frame seen may be past the
+  // last bound reported when the tab opened.
+  const lastCapturedAt = [bounds?.last, latestFrame?.capturedAt]
+    .filter(Boolean)
+    .map((t) => new Date(t as string).toISOString())
+    .sort()
+    .pop() ?? null;
+
+  const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { timeStyle: 'medium' });
 
   return (
     <section className="bg-surface/40 border border-subtle/50 rounded-2xl mb-8 overflow-hidden">
@@ -124,11 +193,30 @@ export function FrameHistory({ matchId, teamA, teamB, totalFrames, latestFrame }
         </span>
       </header>
 
+      <div className="px-4 sm:px-6 py-4 border-b border-subtle/40 flex flex-col gap-2">
+        <WindowPicker
+          value={at}
+          firstFrameAt={bounds?.first ?? null}
+          lastFrameAt={lastCapturedAt}
+          busy={loading && !loaded}
+          onApply={setAt}
+          onClear={() => setAt(null)}
+        />
+        {range && (
+          <p className="text-xs text-accent/90 tabular-nums">
+            Showing {fmtTime(range.from)} – {fmtTime(range.to)}
+            <span className="text-slate-500"> ({WINDOW_MINUTES} min either side of {fmtTime(at!)})</span>
+          </p>
+        )}
+      </div>
+
       {!loaded && loading ? (
         <div className="flex justify-center py-16"><Spinner size="lg" /></div>
       ) : loaded && frames.length === 0 ? (
-        <p className="text-sm text-slate-500 text-center py-16">
-          No frames captured yet. They appear here as polling records them.
+        <p className="text-sm text-slate-500 text-center py-16 px-4">
+          {range
+            ? 'No frames were captured in this window. Try another time, or clear the filter.'
+            : 'No frames captured yet. They appear here as polling records them.'}
         </p>
       ) : (
         // Its own scroll box, so the column headers can stay pinned while
@@ -157,11 +245,12 @@ export function FrameHistory({ matchId, teamA, teamB, totalFrames, latestFrame }
               {frames.map((f, i) => (
                 <tr
                   key={f._id ?? f.sequenceId}
-                  className={`border-b border-subtle/20 hover:bg-surface-raised/40 ${i === 0 ? 'bg-accent/5' : ''}`}
+                  className={`border-b border-subtle/20 hover:bg-surface-raised/40 ${i === 0 && !range ? 'bg-accent/5' : ''}`}
                 >
                   <td className="py-2 pl-3 sm:pl-6 pr-2 sm:pr-3 whitespace-nowrap">
                     <span className="font-mono text-accent">#{f.sequenceId}</span>
-                    {i === 0 && (
+                    {/* In a filtered window the top row is only the newest of that window. */}
+                    {i === 0 && !range && (
                       <span className="ml-2 text-[10px] font-semibold uppercase tracking-wide text-accent/80">Latest</span>
                     )}
                     {/* On phones the time sits under the frame number, so all four odds fit. */}
@@ -206,14 +295,18 @@ export function FrameHistory({ matchId, teamA, teamB, totalFrames, latestFrame }
               </button>
             ) : (
               <>
-                <span>Start of capture — all {frames.length.toLocaleString()} frames loaded.</span>
+                <span>
+                  {range
+                    ? `Start of window — all ${frames.length.toLocaleString()} frames loaded.`
+                    : `Start of capture — all ${frames.length.toLocaleString()} frames loaded.`}
+                </span>
                 {frames.length > BATCH_SIZE && (
                   <button
                     type="button"
                     onClick={scrollToTop}
                     className="min-h-[36px] px-3 rounded-lg text-accent hover:brightness-125 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
                   >
-                    Back to latest ↑
+                    Back to top ↑
                   </button>
                 )}
               </>
@@ -235,5 +328,93 @@ function OddsCell({ odds, price, tone, last }: { odds?: number; price?: number; 
         {typeof price === 'number' ? price.toLocaleString() : '—'}
       </span>
     </td>
+  );
+}
+
+interface WindowPickerProps {
+  value: string | null;
+  firstFrameAt: string | null;
+  lastFrameAt: string | null;
+  busy: boolean;
+  onApply: (iso: string) => void;
+  onClear: () => void;
+}
+
+/**
+ * Pick a time of day within the match; the list then shows WINDOW_MINUTES
+ * either side of it. Time only — the date comes from the match's own capture
+ * range, so the user cannot wander outside it.
+ */
+function WindowPicker({ value, firstFrameAt, lastFrameAt, busy, onApply, onClear }: WindowPickerProps) {
+  const [input, setInput] = useState(() => toTimeInput(value));
+  const [inputError, setInputError] = useState<string | null>(null);
+
+  useEffect(() => { setInput(toTimeInput(value)); }, [value]);
+
+  const hasRange = Boolean(firstFrameAt && lastFrameAt);
+  const fmt = (iso: string | null) =>
+    iso ? new Date(iso).toLocaleTimeString('en-IN', { timeStyle: 'medium' }) : '—';
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setInputError(null);
+    if (!input) {
+      setInputError('Pick a time first.');
+      return;
+    }
+    const iso = resolveTimeInRange(input, firstFrameAt, lastFrameAt);
+    if (!iso) {
+      setInputError(`Pick a time between ${fmt(firstFrameAt)} and ${fmt(lastFrameAt)}.`);
+      return;
+    }
+    onApply(iso);
+  };
+
+  return (
+    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-2">
+      <label htmlFor="frame-window-at" className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+        Show frames around a time (±{WINDOW_MINUTES} min)
+      </label>
+
+      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+        <input
+          id="frame-window-at"
+          type="time"
+          step="1"
+          value={input}
+          disabled={!hasRange}
+          aria-invalid={Boolean(inputError)}
+          aria-describedby="frame-window-hint"
+          onChange={(e) => { setInput(e.target.value); setInputError(null); }}
+          className="flex-1 sm:flex-none sm:w-48 min-w-0 min-h-[48px] px-3 py-2 bg-surface-raised/50 border border-subtle/80 rounded-xl text-white text-sm tabular-nums outline-none focus:ring-2 focus:ring-accent focus:border-accent transition-all [color-scheme:dark] disabled:opacity-50"
+        />
+        <div className="flex gap-2">
+          <button
+            type="submit"
+            disabled={busy || !hasRange}
+            className="flex-1 sm:flex-none min-h-[48px] px-6 rounded-xl border border-accent/30 bg-accent/15 text-accent text-sm font-semibold hover:bg-accent/25 transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-60"
+          >
+            Show
+          </button>
+          {value && (
+            <button
+              type="button"
+              onClick={onClear}
+              className="flex-1 sm:flex-none min-h-[48px] px-5 rounded-xl border border-subtle/60 text-slate-300 text-sm font-semibold hover:bg-surface-raised/60 transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+            >
+              Show all
+            </button>
+          )}
+        </div>
+      </div>
+
+      {inputError && <p role="alert" className="text-xs text-rose-300">{inputError}</p>}
+
+      <p id="frame-window-hint" className="text-[11px] text-slate-500 tabular-nums">
+        {hasRange
+          ? <>Pick a time between {fmt(firstFrameAt)} and {fmt(lastFrameAt)}, when odds were captured.</>
+          : 'The time filter becomes available once frames are captured.'}
+      </p>
+    </form>
   );
 }
