@@ -12,7 +12,7 @@ const BATCH_SIZE = 50;
 const PREFETCH_MARGIN = '400px';
 
 /** The time filter shows this many minutes either side of the chosen moment. */
-const WINDOW_MINUTES = 30;
+const WINDOW_MINUTES = 10;
 
 interface Frame {
   _id?: string;
