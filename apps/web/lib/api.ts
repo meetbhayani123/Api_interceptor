@@ -195,6 +195,19 @@ export const api = {
     }>(`/api/match/${id}/frames${qs ? `?${qs}` : ''}`);
   },
 
+  /** Five-minute odds and cumulative book history */
+  getFiveMinuteReport: (id: string) =>
+    request<{ items: Array<{
+      time: string;
+      minutesFromStart: number;
+      teamA: { odds: number[]; pricing: number[] };
+      teamB: { odds: number[]; pricing: number[] };
+      teamA_PL: number;
+      teamB_PL: number;
+      addedTeamA_PL: number;
+      addedTeamB_PL: number;
+    }> }>(`/api/match/${id}/five-minute-report`),
+
   /** Delete a match (password required) */
   deleteMatch: (id: string, password: string) =>
     request<any>(`/api/match/${id}`, {

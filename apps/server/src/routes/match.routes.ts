@@ -5,6 +5,7 @@ import {
   listMatches,
   getMatch,
   getMatchFrames,
+  getFiveMinuteReport,
   deleteMatch,
   lockBook,
 } from '../controllers/match.controller.js';
@@ -16,6 +17,7 @@ router.post('/match/import-details', importMatchDetails);
 router.get('/matches', listMatches);
 router.get('/match/:id', getMatch);
 router.get('/match/:id/frames', getMatchFrames);
+router.get('/match/:id/five-minute-report', getFiveMinuteReport);
 router.delete('/match/:id', deleteMatch);
 router.post('/match/:id/lock', lockBook);
 

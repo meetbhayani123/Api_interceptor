@@ -8,6 +8,7 @@ import { isPolling } from '../services/PollingService.js';
 import { archiveMatch } from '../services/ArchiveService.js';
 import { scheduleMatchById } from '../services/MatchScheduler.js';
 import { config } from '../config/env.js';
+import { buildFiveMinuteReport } from '../services/FiveMinuteReportService.js';
 
 const SNAPSHOT_WINDOW_SIZE = 30;
 const FRAMES_DEFAULT_LIMIT = 50;
@@ -307,6 +308,27 @@ export async function getMatchFrames(req: Request, res: Response) {
   } catch (error: any) {
     console.error('[MatchController] Frames error:', error);
     res.status(500).json({ error: 'Failed to load frames' });
+  }
+}
+
+/** GET /api/match/:id/five-minute-report — odds and cumulative book at five-minute intervals */
+export async function getFiveMinuteReport(req: Request, res: Response) {
+  try {
+    const match = await Match.findById(req.params.id)
+      .select({ startTime: 1 })
+      .lean();
+
+    if (!match) return res.status(404).json({ error: 'Match not found' });
+
+    const snapshots = await OddsSnapshot.find({ matchId: req.params.id })
+      .sort({ capturedAt: 1, sequenceId: 1 })
+      .select({ capturedAt: 1, teamA: 1, teamB: 1 })
+      .lean();
+
+    res.json({ items: buildFiveMinuteReport(snapshots, match.startTime) });
+  } catch (error: any) {
+    console.error('[MatchController] Five-minute report error:', error);
+    res.status(500).json({ error: 'Failed to load five-minute report' });
   }
 }
 

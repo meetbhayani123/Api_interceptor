@@ -9,7 +9,7 @@ import { Spinner } from '@/components/ui/Spinner';
 import { FinalBookCard } from '@/components/match/FinalBookCard';
 import { HighLowBookCard } from '@/components/match/HighLowBookCard';
 import { SnapshotGrid } from '@/components/match/SnapshotGrid';
-import { FrameHistory } from '@/components/match/FrameHistory';
+import { FiveMinuteReport } from '@/components/match/FiveMinuteReport';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { Card } from '@/components/ui/Card';
 import { getDisplayStatus, getCountdown, getFeedHealth, formatAgo } from '@/lib/format';
@@ -249,8 +249,8 @@ export default function MatchDetailPage() {
                   : 'text-slate-400 hover:text-slate-200 border border-transparent'
               }`}
             >
-              <span className="hidden sm:inline">Frame History</span>
-              <span className="sm:hidden">History</span>
+              <span className="hidden sm:inline">5-Minute Report</span>
+              <span className="sm:hidden">5-Min</span>
             </button>
             <button
               onClick={() => setActiveTab('highlow')}
@@ -269,14 +269,12 @@ export default function MatchDetailPage() {
           </div>
         </div>
 
-        {/* Tab content — Full History book, every captured frame, or High & Low */}
+        {/* Tab content — Full History book, five-minute report, or High & Low */}
         {activeTab === 'history' ? (
-          <FrameHistory
+          <FiveMinuteReport
             matchId={matchId}
             teamA={match.teamA}
             teamB={match.teamB}
-            totalFrames={match.totalSnapshotCount ?? 0}
-            latestFrame={match.snapshots?.[match.snapshots.length - 1] ?? null}
           />
         ) : activeTab === 'highlow' ? (
           <HighLowBookCard
