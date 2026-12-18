@@ -57,6 +57,14 @@ export function FiveMinuteReport({ matchId, teamA, teamB }: FiveMinuteReportProp
     minute: '2-digit',
     hour12: false,
   });
+  const favouriteFor = (row: ReportRow) => {
+    const backA = row.teamA.odds?.[0];
+    const backB = row.teamB.odds?.[0];
+    if (!Number.isFinite(backA) || !Number.isFinite(backB)) return '—';
+    return backA! <= backB!
+      ? `${teamA} (${backA!.toFixed(2)})`
+      : `${teamB} (${backB!.toFixed(2)})`;
+  };
 
   if (loading) {
     return <div className="flex justify-center py-16"><Spinner size="lg" /></div>;
@@ -90,8 +98,76 @@ export function FiveMinuteReport({ matchId, teamA, teamB }: FiveMinuteReportProp
       {!rows.length ? (
         !error && <p className="text-sm text-slate-500 text-center py-16 px-4">No frames captured yet.</p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[1050px] text-xs tabular-nums border-collapse">
+        <>
+          <div className="sm:hidden divide-y divide-subtle/30">
+            {rows.map((row, index) => (
+              <article key={`${row.time}-${index}`} className="p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-baseline gap-2">
+                    <time className="text-sm font-bold text-slate-100 tabular-nums">{time(row.time)}</time>
+                    <span className="text-xs text-slate-500 tabular-nums">
+                      {row.minutesFromStart >= 0 ? `+${row.minutesFromStart}` : row.minutesFromStart} min
+                    </span>
+                  </div>
+                  <p className="text-right text-[11px] text-slate-400 min-w-0">
+                    <span className="text-slate-500">Fav </span>
+                    <span className="text-slate-200">{favouriteFor(row)}</span>
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 mt-3">
+                  {[
+                    { name: teamA, side: row.teamA },
+                    { name: teamB, side: row.teamB },
+                  ].map(({ name, side }) => (
+                    <div key={name} className="rounded-lg bg-surface-raised/50 border border-subtle/30 p-2 min-w-0">
+                      <p className="text-[11px] text-slate-400 truncate mb-1">{name}</p>
+                      <div className="grid grid-cols-2 gap-2 text-right tabular-nums">
+                        <div>
+                          <p className="text-[10px] uppercase text-back">Back</p>
+                          <p className="text-sm font-semibold text-back">{odds(side.odds?.[0])}</p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] uppercase text-lay">Lay</p>
+                          <p className="text-sm font-semibold text-lay">{odds(side.odds?.[1])}</p>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2 mt-3">
+                  <div className="min-w-0">
+                    <p className="text-[10px] text-slate-500 truncate">{teamA} wins · Cr</p>
+                    <p className={`text-sm font-semibold tabular-nums ${row.teamA_PL >= 0 ? 'text-profit' : 'text-loss'}`}>
+                      {amount(row.teamA_PL / 10_000_000, 2)}
+                    </p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] text-slate-500 truncate">{teamB} wins · Cr</p>
+                    <p className={`text-sm font-semibold tabular-nums ${row.teamB_PL >= 0 ? 'text-profit' : 'text-loss'}`}>
+                      {amount(row.teamB_PL / 10_000_000, 2)}
+                    </p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] text-slate-500 truncate">Added {teamA} · L</p>
+                    <p className={`text-sm font-semibold tabular-nums ${row.addedTeamA_PL >= 0 ? 'text-profit' : 'text-loss'}`}>
+                      {amount(row.addedTeamA_PL / 100_000, 1)}
+                    </p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] text-slate-500 truncate">Added {teamB} · L</p>
+                    <p className={`text-sm font-semibold tabular-nums ${row.addedTeamB_PL >= 0 ? 'text-profit' : 'text-loss'}`}>
+                      {amount(row.addedTeamB_PL / 100_000, 1)}
+                    </p>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+
+          <div className="hidden sm:block overflow-x-auto">
+            <table className="w-full min-w-[1050px] text-xs tabular-nums border-collapse">
             <thead className="sticky top-0 z-10 bg-surface-raised">
               <tr className="text-[11px] uppercase tracking-wide text-slate-400 border-b border-subtle/50">
                 <th className="text-left font-semibold py-3 px-3">Time</th>
@@ -111,9 +187,6 @@ export function FiveMinuteReport({ matchId, teamA, teamB }: FiveMinuteReportProp
               {rows.map((row, index) => {
                 const backA = row.teamA.odds?.[0];
                 const backB = row.teamB.odds?.[0];
-                const favourite = Number.isFinite(backA) && Number.isFinite(backB)
-                  ? backA! <= backB! ? `${teamA} (${backA!.toFixed(2)})` : `${teamB} (${backB!.toFixed(2)})`
-                  : '—';
                 return (
                   <tr key={`${row.time}-${index}`} className="border-b border-subtle/20 hover:bg-surface-raised/40">
                     <td className="py-2 px-3 text-slate-300 whitespace-nowrap">{time(row.time)}</td>
@@ -124,7 +197,7 @@ export function FiveMinuteReport({ matchId, teamA, teamB }: FiveMinuteReportProp
                     <td className="py-2 px-2 text-right text-lay">{odds(row.teamA.odds?.[1])}</td>
                     <td className="py-2 px-2 text-right text-back">{odds(backB)}</td>
                     <td className="py-2 px-2 text-right text-lay">{odds(row.teamB.odds?.[1])}</td>
-                    <td className="py-2 px-2 text-slate-300">{favourite}</td>
+                    <td className="py-2 px-2 text-slate-300">{favouriteFor(row)}</td>
                     <td className={`py-2 px-2 text-right ${row.teamA_PL >= 0 ? 'text-profit' : 'text-loss'}`}>
                       {amount(row.teamA_PL / 10_000_000, 2)}
                     </td>
@@ -142,7 +215,8 @@ export function FiveMinuteReport({ matchId, teamA, teamB }: FiveMinuteReportProp
               })}
             </tbody>
           </table>
-        </div>
+          </div>
+        </>
       )}
     </section>
   );
